@@ -1,0 +1,12 @@
+{
+    "experiment_name": "block_3d",
+    "period": 1.0,
+    "block_resistivity": 1.0,
+    "background_resistivity": 100.0,
+    "n_stations": 15,
+    "solver": "superlu",
+    "seed": 0,
+    "gpu_id": -1,
+    "phase": "train",
+    "upload": 0
+}

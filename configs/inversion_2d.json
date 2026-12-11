@@ -1,0 +1,14 @@
+{
+    "experiment_name": "inversion_2d",
+    "periods": "0.01,0.03,0.1,0.3,1.0,3.0,10.0",
+    "n_stations": 21,
+    "noise_logrho": 0.05,
+    "noise_phase": 0.025,
+    "smoothing": 10.0,
+    "n_iters": 40,
+    "solver": "superlu",
+    "seed": 0,
+    "gpu_id": -1,
+    "phase": "train",
+    "upload": 0
+}

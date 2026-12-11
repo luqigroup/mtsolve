@@ -30,16 +30,31 @@ and set `MTSOLVE_GPULIBS` to it (see `mtsolve/solvers/cudss.py`).
 
 ```python
 import numpy as np, torch
-from mtsolve import MT2D, MT3D, padded_mesh
+from mtsolve import MT2D, padded_mesh
 
 mesh = padded_mesh(core_width=20e3, core_depth=10e3, dy=500.0, dz0=50.0, dz_growth=1.2)
-op = MT2D(mesh, frequencies=[10.0, 1.0, 0.1], stations=np.linspace(-8e3, 8e3, 17),
-          solver="cudss")
+op = MT2D(mesh, frequencies=[10.0, 1.0, 0.1], stations=np.linspace(-8e3, 8e3, 17))
 m = torch.full((mesh.n_cells,), np.log(0.01), dtype=torch.float64, requires_grad=True)
-d = op(m)                                    # (2, n_freq, n_stations, 2)
-d.sum().backward()                           # adjoint solves
-value, grad, data = op.misfit(m.detach().numpy()[None], d.detach().numpy(), 0.05)
+d = op(m)                  # log apparent resistivity and phase, (2, n_freq, n_stations, 2)
+d.sum().backward()         # m.grad by adjoint solves
 ```
+
+`MT3D(mesh3d, frequencies, stations_xy, boundary_sigma)` works the same way and returns the
+impedance tensor. Pass `solver="cudss"` (either operator) or `solver="bicgstab"` (3-D) to
+solve on the GPU.
+
+## Examples
+
+Each script reads its config in `configs/` and writes its figure under `plots/`.
+
+```bash
+python scripts/layered_earth.py    # 2-D and 3-D against the exact layered-earth curve
+python scripts/inversion_2d.py     # a 2-D inversion with L-BFGS through the layer
+python scripts/block_3d.py         # apparent resistivity maps over a 3-D block
+```
+
+Any config field can be overridden on the command line, for example
+`python scripts/inversion_2d.py --solver cudss`.
 
 ## Tests
 

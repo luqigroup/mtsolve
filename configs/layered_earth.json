@@ -1,0 +1,13 @@
+{
+    "experiment_name": "layered_earth",
+    "conductivities": "0.01,0.3,0.003",
+    "thicknesses": "500.0,1000.0",
+    "periods": "0.001,0.01,0.1,1.0,10.0,100.0,1000.0",
+    "dz": 50.0,
+    "solver_2d": "superlu",
+    "solver_3d": "superlu",
+    "seed": 0,
+    "gpu_id": -1,
+    "phase": "train",
+    "upload": 0
+}

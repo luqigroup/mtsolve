@@ -62,8 +62,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
-from torch.autograd.function import once_differentiable
 
+from mtsolve.layer import apply
 from mtsolve.layered import MU0
 from mtsolve.mt2d.mesh import TensorMesh
 from mtsolve.mt2d.mode import _Mode
@@ -78,8 +78,7 @@ class MT2D:
     """The forward map ``m`` (``(B, n_cells)`` or ``(n_cells,)``, float64) to data
     ``(B, n_modes, n_freq, n_stations, 2)``: ``(log rho_a, phase)`` or ``(Re Z, Im Z)``.
 
-    Calling it applies :class:`_MT2DFunction`, whose backward pass is the adjoint.
-    ``keep_factors=False`` keeps only the fields between the passes and factorizes again
+    Calling it is a torch layer whose backward pass is the adjoint. ``keep_factors=False`` keeps only the fields between the passes and factorizes again
     in the backward pass. ``workers`` threads share the (sample, mode, frequency) solves
     (default ``OMP_NUM_THREADS``, else 1); SuperLU releases the GIL while it factors.
 
@@ -124,11 +123,8 @@ class MT2D:
         self.data_shape = (len(modes), self.freqs.size, self.stations.size, 2)
 
     def __call__(self, m: torch.Tensor) -> torch.Tensor:
-        squeeze = m.dim() == 1
-        out = _MT2DFunction.apply(m.unsqueeze(0) if squeeze else m, self)
-        return out[0] if squeeze else out
+        return apply(self, m)
 
-    # --- numpy core --------------------------------------------------------------------
     def _check(self, m):
         m = np.asarray(m, float)
         if m.ndim != 2 or m.shape[1] != self.mesh.n_cells or not np.isfinite(m).all():
@@ -137,7 +133,6 @@ class MT2D:
         return m
 
     def _tasks(self, B):
-        # modes alternate, so that concurrent factorizations are of different sizes
         return [(b, i, f) for b in range(B) for f in range(self.freqs.size)
                 for i in range(len(self.modes))]
 
@@ -238,7 +233,6 @@ class MT2D:
             out[b, i, f] = d
         return out
 
-    # --- one factorization per frequency and mode serves several solves ----------------
     def _logrho_phase(self, i, f, Z):
         """``(ns, 2)``: ``log rho_a`` and phase of the station impedances ``Z``."""
         return np.stack([np.log(np.abs(Z) ** 2 / (self._omega(f) * MU0)),
@@ -259,7 +253,7 @@ class MT2D:
         ``(values (B,), grads (B, n_cells) or None, data (B, *data_shape))``."""
         self._need_logrho_phase()
         m = self._check(m)
-        if self.solver == "cudss":                        # every step on the GPU
+        if self.solver == "cudss":
             from mtsolve.mt2d.gpu import misfit_gpu
             return misfit_gpu(self, m, observed, sd, grad)
         obs = np.broadcast_to(np.asarray(observed, float), self.data_shape)
@@ -277,7 +271,7 @@ class MT2D:
                 gc = (2 * w[:, 0] - 1j * w[:, 1]) / st["Z"]
                 gr = op.sensitivity(m[b], omega, st["c"], st["M"], st["lu"], st["u"], st["Z"],
                                     st["H"], gc).real
-            st.clear()                                    # the factors and fields go here
+            st.clear()
             return 0.5 * np.sum(res * res), gr, d
 
         B, tasks = m.shape[0], self._tasks(m.shape[0])
@@ -290,30 +284,3 @@ class MT2D:
                 grads[b] += g
         return values, grads, data
 
-
-class _MT2DFunction(torch.autograd.Function):
-    """``m`` ``(B, n_cells)`` to data; the backward pass is :meth:`MT2D.vjp`, adjoint solves
-    with the factors of the forward pass (or new ones if they were not kept). No graph is
-    built through the solves, so the layer is differentiable once."""
-
-    @staticmethod
-    def forward(ctx, m, op):
-        if m.dtype != torch.float64:
-            raise ValueError(f"m must be float64; got {m.dtype}")
-        # a copy, so that a change of m in place between the passes cannot alter the gradient
-        # (a numpy view of m gave wrong gradients without an error)
-        mn = m.detach().cpu().numpy().copy()
-        keep = op.keep_factors and ctx.needs_input_grad[0]
-        states = op.solve(mn, keep=keep)
-        ctx.op, ctx.m = op, mn
-        ctx.states = states if ctx.needs_input_grad[0] else None
-        ctx.device = m.device
-        return torch.from_numpy(op.data(mn, states)).to(m.device)
-
-    @staticmethod
-    @once_differentiable
-    def backward(ctx, grad):
-        g = ctx.op.vjp(ctx.m, ctx.states, grad.detach().cpu().numpy())
-        # the fields and any kept factors are released here, not when the output tensor dies
-        ctx.states = ctx.m = None
-        return torch.from_numpy(g).to(ctx.device), None

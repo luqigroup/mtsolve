@@ -20,7 +20,9 @@ Read first: `~/Codes/new_repo/claude_research_starter.md` (contract), then this 
   - cuDSS and BiCGStab with the divergence correction match SuperLU, to 1e-8 and 1e-7.
   - Against the 2-D solver on a strike-invariant model, TE agrees to about 1 %. TM differs
     by up to 50 % near a buried body's edge on 1 km cells, and the gap shrinks on refinement.
-- Not pushed, no remote yet: creating the GitHub repo is Ali's call.
+- Examples: `scripts/{layered_earth,inversion_2d,block_3d}.py` with their configs; all three run
+  locally on CPU in under two minutes each.
+- Remote: github.com/alisiahkoohi/mtsolve (private, created on Ali's word 2026-12-11).
 
 ## Next
 

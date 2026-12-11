@@ -70,7 +70,6 @@ class GpuMode:
         self.solver = adv.DirectSolver(self.A, self.b)
         self.planned = False
 
-    # --- the equations of _Mode, in torch ----------------------------------------------
     def coefficients(self, m, omega):
         iwm = 1j * omega * MU0
         if self.te:
@@ -143,7 +142,7 @@ class GpuMode:
             r[self.surf] = -a / self.w
             p = self.apply(c, M, r)
         lam = torch.zeros_like(u)
-        lam[self.free] = self._solve(p[self.free])        # A is symmetric
+        lam[self.free] = self._solve(p[self.free])
         return value, self.contract(omega, sr, r - lam, u).real, d
 
     def free_solver(self):

@@ -62,8 +62,8 @@ class _Mode:
             self.u_fixed[self.surf] = 1.0
         self.free = np.flatnonzero(~fixed)
         self.S_c, self.S_M, self.indices, self.indptr = g.assembler(self.free)
-        self.factorize = lambda A: splu(A, **_SPLU)  # MT2D(solver="cudss") replaces it
-        g.W_face = g.W_mass = g.W_bottom = g.a = g.b = None  # kept per mode above, or unused
+        self.factorize = lambda A: splu(A, **_SPLU)
+        g.W_face = g.W_mass = g.W_bottom = g.a = g.b = None
         y = mesh.y_nodes
         jj = np.clip(np.searchsorted(y, stations, side="right") - 1, 0, y.size - 2)
         t = (stations - y[jj]) / (y[jj + 1] - y[jj])
@@ -72,7 +72,6 @@ class _Mode:
                                 np.r_[jj, jj + 1])), shape=(ns, nc))
         self.sign = 1.0 if te else -1.0
 
-    # --- the operator and its derivative in m -----------------------------------------
     def coefficients(self, m, omega):
         iwm = 1j * omega * MU0
         if self.mode == "te":
@@ -133,7 +132,6 @@ class _Mode:
             out -= col(0.5 * np.sqrt(iwm * r)) * (self.W_bottom.T @ qu)
         return out
 
-    # --- forward, adjoint and linearized solves --------------------------------------
     def factor(self, m, omega):
         c, M = self.coefficients(m, omega)
         return c, M, self.factorize(self.matrix(c, M))

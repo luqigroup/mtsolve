@@ -34,8 +34,8 @@ import numpy as np
 import scipy.sparse as sp
 import torch
 from scipy.sparse.linalg import splu
-from torch.autograd.function import once_differentiable
 
+from mtsolve.layer import apply
 from mtsolve.layered import MU0, layered_field
 from mtsolve.mt3d.discretization import Grid3D
 from mtsolve.mt3d.mesh import TensorMesh3D
@@ -83,7 +83,7 @@ class MT3D:
         self.max_iter, self.every = max_iter, every
         self.g = g = Grid3D(mesh, sigma_air)
         self.Q_E, Q_F = g.station_maps(self.stations)
-        self.Q_FC = (Q_F @ g.C).tocsr()                  # (2 ns, edges): H times -(i w mu)
+        self.Q_FC = (Q_F @ g.C).tocsr()
         F, B = g.free, g.boundary
         A = g.A_curl
         self.A_FF = A[F][:, F].tocsr()
@@ -95,11 +95,8 @@ class MT3D:
         self.data_shape = (self.freqs.size, self.stations.shape[0], 4, 2)
 
     def __call__(self, m: torch.Tensor) -> torch.Tensor:
-        squeeze = m.dim() == 1
-        out = _MT3DFunction.apply(m.unsqueeze(0) if squeeze else m, self)
-        return out[0] if squeeze else out
+        return apply(self, m)
 
-    # --- pieces -------------------------------------------------------------------------
     def _diag_positions(self) -> np.ndarray:
         A = self.A_FF
         rows = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
@@ -174,7 +171,6 @@ class MT3D:
         E, H = self._fields(e, omega)
         return dict(e=e, E=E, H=H, Z=E @ np.linalg.inv(H), fac=fac)
 
-    # --- forward, adjoint, linearized ---------------------------------------------------
     def impedance(self, m) -> np.ndarray:
         """Complex ``Z`` ``(B, n_freq, n_stations, 2, 2)``."""
         m = self._check(np.atleast_2d(m))
@@ -186,8 +182,9 @@ class MT3D:
         Z = Z.reshape(Z.shape[:-2] + (4,))
         return np.stack([Z.real, Z.imag], -1)
 
-    def solve(self, m) -> dict:
-        """Per (sample, frequency) the fields and station impedances (factors dropped)."""
+    def solve(self, m, keep: bool = False) -> dict:
+        """Per (sample, frequency) the fields and station impedances; the factors are
+        dropped (``keep`` is there for the layer's interface)."""
         m = self._check(m)
         out = {}
         for b in range(m.shape[0]):
@@ -236,7 +233,8 @@ class MT3D:
             for f in range(self.freqs.size):
                 omega = self._omega(f)
                 st = self.state(m[b], f)
-                dAe = (1j * omega * MU0 * (g.W_edge @ (np.exp(m[b]) * dm[b])))[:, None] * st["e"]
+                dsig = 1j * omega * MU0 * (g.W_edge @ (np.exp(m[b]) * dm[b]))
+                dAe = dsig[:, None] * st["e"]
                 de = np.zeros_like(st["e"])
                 de[g.free] = -st["fac"].solve(np.ascontiguousarray(dAe[g.free]))
                 dE, dH = self._fields(de, omega)
@@ -244,24 +242,3 @@ class MT3D:
                 out[b, f] = self._to_data(dZ)
         return out
 
-
-class _MT3DFunction(torch.autograd.Function):
-    """``m`` ``(B, n_cells)`` to data; the backward pass is :meth:`MT3D.vjp` (factors again).
-    Differentiable once."""
-
-    @staticmethod
-    def forward(ctx, m, op):
-        if m.dtype != torch.float64:
-            raise ValueError(f"m must be float64; got {m.dtype}")
-        mn = m.detach().cpu().numpy().copy()
-        states = op.solve(mn)
-        ctx.op, ctx.m, ctx.device = op, mn, m.device
-        ctx.states = states if ctx.needs_input_grad[0] else None
-        return torch.from_numpy(op.data(mn, states)).to(m.device)
-
-    @staticmethod
-    @once_differentiable
-    def backward(ctx, grad):
-        g = ctx.op.vjp(ctx.m, ctx.states, grad.detach().cpu().numpy())
-        ctx.states = ctx.m = None
-        return torch.from_numpy(g).to(ctx.device), None

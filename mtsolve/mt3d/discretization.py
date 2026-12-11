@@ -46,6 +46,21 @@ def _K(az, ay, ax) -> sp.csr_matrix:
     return sp.kron(az, sp.kron(ay, ax)).tocsr()
 
 
+def _outer(az, ay, ax) -> np.ndarray:
+    """``az[k] ay[j] ax[i]`` in the grid order (``x`` fastest)."""
+    return (az[:, None, None] * ay[None, :, None] * ax[None, None, :]).ravel()
+
+
+def _on_boundary(shape, n, axis: int) -> np.ndarray:
+    """Edges of a block of ``shape`` (along ``axis``: 2 for ``x``, 1 for ``y``, 0 for ``z``)
+    that lie on the outer boundary of a grid of ``n = (nz, ny, nx)`` cells."""
+    k = np.indices(shape).reshape(3, -1)
+    on = np.zeros(k.shape[1], bool)
+    for a in {0, 1, 2} - {axis}:
+        on |= (k[a] == 0) | (k[a] == n[a])
+    return on
+
+
 def _lin(points: np.ndarray, q: np.ndarray) -> sp.csr_matrix:
     """Linear interpolation from values at ``points`` (increasing) to ``q`` (clipped inside)."""
     j = np.clip(np.searchsorted(points, q, side="right") - 1, 0, points.size - 2)
@@ -59,74 +74,64 @@ class Grid3D:
     """Operators of :mod:`mtsolve.mt3d.discretization` for one mesh, and the station maps.
 
     Attributes:
-        C: The curl (faces x edges).
+        C: The curl (faces x edges); ``G`` the gradient (edges x nodes).
         V_face: ``W_face 1``, the face volumes.
         W_edge: Edges x earth cells (the air's part is in ``mass_air``).
         mass_air: ``W_edge`` of the air cells times their conductivity ``sigma_air``.
         boundary, free: Edge indices on and inside the outer boundary.
+        inner_nodes: Node indices inside the outer boundary.
         edge_z: Depth of each edge's center (m; negative in the air).
         edge_dir: 0, 1, 2 for edges along ``x``, ``y``, ``z``.
     """
 
     def __init__(self, mesh: TensorMesh3D, sigma_air: float = 1e-8):
-        nx, ny, nzf, na = mesh.nx, mesh.ny, mesh.na + mesh.nz, mesh.na
+        nx, ny, nz, na = mesh.nx, mesh.ny, mesh.na + mesh.nz, mesh.na
         hx, hy, hz = mesh.hx, mesh.hy, mesh.hz_full
         self.mesh = mesh
-        shapes_e = [(nzf + 1, ny + 1, nx), (nzf + 1, ny, nx + 1), (nzf, ny + 1, nx + 1)]
-        shapes_f = [(nzf, ny, nx + 1), (nzf, ny + 1, nx), (nzf + 1, ny, nx)]
-        self.shapes_e, self.shapes_f = shapes_e, shapes_f
+        shapes_e = [(nz + 1, ny + 1, nx), (nz + 1, ny, nx + 1), (nz, ny + 1, nx + 1)]
+        shapes_f = [(nz, ny, nx + 1), (nz, ny + 1, nx), (nz + 1, ny, nx)]
         self.off_e = np.cumsum([0] + [int(np.prod(s)) for s in shapes_e])
         self.off_f = np.cumsum([0] + [int(np.prod(s)) for s in shapes_f])
-        Dz, Dy, Dx = _D(nzf), _D(ny), _D(nx)
-        Iz, Iy, Ix = _I(nzf), _I(ny), _I(nx)
-        Iz1, Iy1, Ix1 = _I(nzf + 1), _I(ny + 1), _I(nx + 1)
-        Z = lambda r, c: sp.csr_matrix((r, c))
-        n_ex, n_ey, n_ez = (int(np.prod(s)) for s in shapes_e)
-        n_fx, n_fy, n_fz = (int(np.prod(s)) for s in shapes_f)
-        T = sp.bmat([
-            [Z(n_fx, n_ex), -_K(Dz, Iy, Ix1), _K(Iz, Dy, Ix1)],
-            [_K(Dz, Iy1, Ix), Z(n_fy, n_ey), -_K(Iz, Iy1, Dx)],
-            [-_K(Iz1, Dy, Ix), _K(Iz1, Iy, Dx), Z(n_fz, n_ez)],
-        ]).tocsr()
-        g = lambda az, ay, ax, s: (az[:, None, None] * ay[None, :, None]
-                                   * ax[None, None, :]).ravel()
-        o = lambda n: np.ones(n)
-        length = np.concatenate([g(o(nzf + 1), o(ny + 1), hx, None),
-                                 g(o(nzf + 1), hy, o(nx + 1), None),
-                                 g(hz, o(ny + 1), o(nx + 1), None)])
-        area = np.concatenate([g(hz, hy, o(nx + 1), None), g(hz, o(ny + 1), hx, None),
-                               g(o(nzf + 1), hy, hx, None)])
+        self.n_edges, self.n_faces = int(self.off_e[-1]), int(self.off_f[-1])
+
+        Dz, Dy, Dx = _D(nz), _D(ny), _D(nx)
+        Iz, Iy, Ix = _I(nz), _I(ny), _I(nx)
+        Iz1, Iy1, Ix1 = _I(nz + 1), _I(ny + 1), _I(nx + 1)
+        Pz, Py, Px = _P(nz), _P(ny), _P(nx)
+        T = sp.bmat([[None, -_K(Dz, Iy, Ix1), _K(Iz, Dy, Ix1)],
+                     [_K(Dz, Iy1, Ix), None, -_K(Iz, Iy1, Dx)],
+                     [-_K(Iz1, Dy, Ix), _K(Iz1, Iy, Dx), None]]).tocsr()
+        Tg = sp.vstack([_K(Iz1, Iy1, Dx), _K(Iz1, Dy, Ix1), _K(Dz, Iy1, Ix1)]).tocsr()
+
+        one = np.ones
+        length = np.concatenate([_outer(one(nz + 1), one(ny + 1), hx),
+                                 _outer(one(nz + 1), hy, one(nx + 1)),
+                                 _outer(hz, one(ny + 1), one(nx + 1))])
+        area = np.concatenate([_outer(hz, hy, one(nx + 1)), _outer(hz, one(ny + 1), hx),
+                               _outer(one(nz + 1), hy, hx)])
+        vol = _outer(hz, hy, hx)
         self.C = (sp.diags(1.0 / area) @ T @ sp.diags(length)).tocsr()
-        vol = g(hz, hy, hx, None)
-        Pz, Py, Px = _P(nzf), _P(ny), _P(nx)
+        self.G = (sp.diags(1.0 / length) @ Tg).tocsr()
         W_face = sp.vstack([_K(Iz, Iy, Px), _K(Iz, Py, Ix), _K(Pz, Iy, Ix)]) @ sp.diags(vol / 2)
         W_edge = sp.vstack([_K(Pz, Py, Ix), _K(Pz, Iy, Px), _K(Iz, Py, Px)]) @ sp.diags(vol / 4)
         self.V_face = np.asarray(W_face.sum(1)).ravel()
+        self.A_curl = (self.C.T @ sp.diags(self.V_face) @ self.C).tocsr()
         n_air = na * ny * nx
         W_edge = W_edge.tocsc()
         self.W_edge = W_edge[:, n_air:].tocsr()
         self.mass_air = sigma_air * np.asarray(W_edge[:, :n_air].sum(1)).ravel()
-        # edges on the outer boundary (tangential to it)
-        kk = [np.indices(s).reshape(3, -1) for s in shapes_e]
-        on = [(k[0] == 0) | (k[0] == nzf) | (k[1] == 0) | (k[1] == ny) for k in kk[:1]]
-        on.append((kk[1][0] == 0) | (kk[1][0] == nzf) | (kk[1][2] == 0) | (kk[1][2] == nx))
-        on.append((kk[2][1] == 0) | (kk[2][1] == ny) | (kk[2][2] == 0) | (kk[2][2] == nx))
-        on = np.concatenate(on)
+
+        on = np.concatenate([_on_boundary(s, (nz, ny, nx), axis)
+                             for axis, s in zip((2, 1, 0), shapes_e)])
         self.boundary, self.free = np.flatnonzero(on), np.flatnonzero(~on)
+        k = np.indices((nz + 1, ny + 1, nx + 1)).reshape(3, -1)
+        self.inner_nodes = np.flatnonzero(np.all((k > 0) & (k < np.array([[nz], [ny], [nx]])),
+                                                 0))
         zf = mesh.z_nodes_full
         zc = 0.5 * (zf[1:] + zf[:-1])
         self.edge_z = np.concatenate([np.repeat(zf, (ny + 1) * nx), np.repeat(zf, ny * (nx + 1)),
                                       np.repeat(zc, (ny + 1) * (nx + 1))])
         self.edge_dir = np.repeat([0, 1, 2], np.diff(self.off_e))
-        self.n_edges, self.n_faces = int(self.off_e[-1]), int(self.off_f[-1])
-        self.A_curl = (self.C.T @ sp.diags(self.V_face) @ self.C).tocsr()
-        # the gradient, nodes to edges, and the nodes inside the outer boundary
-        Tg = sp.vstack([_K(Iz1, Iy1, Dx), _K(Iz1, Dy, Ix1), _K(Dz, Iy1, Ix1)]).tocsr()
-        self.G = (sp.diags(1.0 / length) @ Tg).tocsr()
-        kn = np.indices((nzf + 1, ny + 1, nx + 1)).reshape(3, -1)
-        inside = ((kn[0] > 0) & (kn[0] < nzf) & (kn[1] > 0) & (kn[1] < ny) & (kn[2] > 0)
-                  & (kn[2] < nx))
-        self.inner_nodes = np.flatnonzero(inside)
 
     def station_maps(self, stations: np.ndarray) -> tuple[sp.csr_matrix, sp.csr_matrix]:
         """``(Q_E, Q_F)`` for stations ``(ns, 2)`` of ``(x, y)`` on the surface: ``Q_E e``

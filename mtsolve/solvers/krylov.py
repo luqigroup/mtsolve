@@ -59,7 +59,6 @@ class BiCGStab:
         while True:
             if self.correct is not None and it > 0:
                 x = self.correct(x, b)
-            # (re)start from x
             r = b - A @ x
             r0 = r.clone()
             rho = alpha = omega = torch.ones(b.shape[1], dtype=b.dtype, device=b.device)
