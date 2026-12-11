@@ -19,7 +19,7 @@ from projorg import checkpointsdir, plotsdir, setup_environment, upload_to_cloud
 
 from mtsolve import (MT2D, MT3D, MU0, TensorMesh, TensorMesh3D, geometric_cells,
                      layered_impedance)
-from mtsolve.utils.plotting import apply_style, save
+from mtsolve.utils.plotting import ACCENT, YX, apply_style, save
 
 CONFIG_FILE = "layered_earth.json"
 
@@ -60,18 +60,28 @@ class LayeredEarth:
 
     def visualize(self):
         apply_style()
-        T = np.asarray(self.args.periods)
-        fig, ax = plt.subplots(1, 2, figsize=(6.5, 2.6))
-        for key, style, label in (("exact", "-k", "exact 1-D"), ("Z2", "o", "MT2D"),
-                                  ("Z3", "x", "MT3D")):
-            rho, phi = rho_phase(self.Z[key], self.freqs)
-            ax[0].loglog(T, rho, style, label=label, ms=4)
-            ax[1].semilogx(T, phi, style, ms=4)
-        ax[0].set(xlabel="period (s)", ylabel="apparent resistivity (ohm m)")
-        ax[1].set(xlabel="period (s)", ylabel="phase (degrees)")
-        ax[0].legend(frameon=False)
+        a = self.args
+        T = np.asarray(a.periods)
+        T_fine = np.logspace(np.log10(T.min()), np.log10(T.max()), 200)
+        rho, phi = rho_phase(layered_impedance(a.conductivities, a.thicknesses, 1 / T_fine),
+                             1 / T_fine)
+        rho3, phi3 = rho_phase(self.Z["Z3"], self.freqs)
+        fig, ax = plt.subplots(1, 3, figsize=(6.5, 1.8), layout="constrained")
+        ax[0].loglog(T_fine, rho, "k", label="exact")
+        ax[0].loglog(T, rho3, "o", c=ACCENT, mfc="none", ms=4, label="3-D")
+        ax[1].semilogx(T_fine, phi, "k")
+        ax[1].semilogx(T, phi3, "o", c=ACCENT, mfc="none", ms=4)
+        err = lambda key: np.abs(self.Z[key] / self.Z["exact"] - 1)
+        ax[2].loglog(T, err("Z3"), "o-", c=ACCENT, mfc="none", ms=4, label="3-D")
+        ax[2].loglog(T, err("Z2"), "o-", c=YX, ms=2, zorder=3, label="2-D")
+        for x in ax:
+            x.set(xlabel="period (s)", xticks=[1e-3, 1e-1, 1e1, 1e3])
+        ax[0].set_ylabel(r"$\rho_a$ ($\Omega$ m)")
+        ax[1].set(ylabel=r"$\phi$ (°)", ylim=(0, 90), yticks=[0, 45, 90])
+        ax[2].set_ylabel(r"error in $Z$")
+        ax[0].legend(frameon=False, loc="lower left")
+        ax[2].legend(frameon=False)
         save(fig, os.path.join(plotsdir(self.args.experiment), "layered_earth.png"))
-
 
 if __name__ == "__main__":
     args = setup_environment(

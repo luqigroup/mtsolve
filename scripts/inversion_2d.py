@@ -19,7 +19,7 @@ import torch
 from projorg import checkpointsdir, plotsdir, setup_environment, upload_to_cloud
 
 from mtsolve import MT2D, padded_mesh
-from mtsolve.utils.plotting import apply_style, save
+from mtsolve.utils.plotting import CMAP, apply_style, colorbar, resistivity_norm, save
 
 CONFIG_FILE = "inversion_2d.json"
 
@@ -78,19 +78,33 @@ class Inversion2D:
         k = np.flatnonzero(mesh.z_centers < 8e3)
         y = mesh.y_nodes[j[0]:j[-1] + 2] / 1e3
         z = mesh.z_nodes[k[0]:k[-1] + 2] / 1e3
-        fig, ax = plt.subplots(1, 3, figsize=(9.5, 2.6), layout="constrained",
-                               width_ratios=[1, 1, 0.8])
-        for i, (m, title) in enumerate(((self.truth, "truth"),
-                                        (self.result["recovered"], "recovered"))):
-            img = -m.reshape(mesh.nz, mesh.ny)[np.ix_(k, j)] / np.log(10)
-            im = ax[i].pcolormesh(y, z, img, cmap="viridis_r", vmin=0, vmax=3)
-            ax[i].invert_yaxis()
-            ax[i].set(title=title, xlabel="distance (km)")
+        W, w, gap = 6.5, 1.9, 0.12
+        h = w * (z[-1] - z[0]) / (y[-1] - y[0])
+        H = h + 0.75
+        box = lambda x0, wd: [x0 / W, 0.42 / H, wd / W, h / H]
+        fig = plt.figure(figsize=(W, H))
+        ax = [fig.add_axes(box(0.42, w)), fig.add_axes(box(0.42 + w + gap, w))]
+        cax = fig.add_axes(box(0.42 + 2 * w + gap + 0.06, 0.07))
+        x_m = 0.42 + 2 * w + gap + 1.15
+        axm = fig.add_axes(box(x_m, W - x_m - 0.05))
+        norm = resistivity_norm(1.0, 1000.0)
+        for a, m, title in ((ax[0], self.truth, "true"),
+                            (ax[1], self.result["recovered"], "recovered")):
+            rho = np.exp(-m.reshape(mesh.nz, mesh.ny)[np.ix_(k, j)])
+            im = a.pcolormesh(y, z, rho, cmap=CMAP, norm=norm, rasterized=True)
+            a.plot(self.op.stations / 1e3, np.full(self.op.stations.size, -0.3), "kv", ms=2.5,
+                   clip_on=False)
+            a.set(xlim=(y[0], y[-1]), ylim=(z[-1], 0), xlabel="distance (km)",
+                  xticks=range(-8, 9, 4), yticks=[0, 2, 4, 6])
+            a.set_title(title, pad=7)
+        ax[1].set_yticklabels([])
         ax[0].set_ylabel("depth (km)")
-        fig.colorbar(im, ax=ax[1], label="log10 resistivity (ohm m)")
-        ax[2].semilogy(self.result["history"])
-        ax[2].axhline(1.0, ls="--", c="gray")
-        ax[2].set(xlabel="evaluation", ylabel="misfit per datum")
+        colorbar(fig, im, r"$\rho$ ($\Omega$ m)", cax=cax, ticks=[1, 10, 100, 1000])
+        history = self.result["history"]
+        axm.semilogy(np.arange(1, history.size + 1), history, c="k")
+        axm.axhline(1.0, ls=":", c="k", lw=0.8)
+        axm.text(history.size, 0.85, "target", ha="right", va="top")
+        axm.set(xlabel="evaluation", ylabel="misfit", xticks=[0, 20, 40], ylim=(0.25, None))
         save(fig, os.path.join(plotsdir(self.args.experiment), "inversion_2d.png"))
 
 if __name__ == "__main__":

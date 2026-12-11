@@ -17,7 +17,7 @@ import numpy as np
 from projorg import checkpointsdir, plotsdir, setup_environment, upload_to_cloud
 
 from mtsolve import MT3D, MU0, TensorMesh3D, geometric_cells
-from mtsolve.utils.plotting import apply_style, save
+from mtsolve.utils.plotting import CMAP, apply_style, colorbar, resistivity_norm, save
 
 CONFIG_FILE = "block_3d.json"
 
@@ -52,17 +52,21 @@ class Block3D:
         apply_style()
         omega = 2 * np.pi / self.args.period
         n = self.args.n_stations
-        fig, ax = plt.subplots(1, 2, figsize=(6.5, 2.8), layout="constrained")
+        norm = resistivity_norm(3.0, 300.0)
+        fig, ax = plt.subplots(1, 2, figsize=(3.4, 1.75), layout="constrained", sharey=True)
+        fig.get_layout_engine().set(w_pad=0.01, wspace=0.01)
         for k, (i, j, name) in enumerate(((0, 1, "xy"), (1, 0, "yx"))):
-            rho = np.abs(self.Z[:, i, j]) ** 2 / (omega * MU0)
-            im = ax[k].pcolormesh(self.ys / 1e3, self.xs / 1e3, np.log10(rho).reshape(n, n),
-                                  cmap="viridis_r", vmin=0.5, vmax=2.2, shading="nearest")
-            ax[k].add_patch(plt.Rectangle((-3, -2), 6, 4, fill=False, ls="--", ec="w"))
-            ax[k].set(title=f"apparent resistivity, {name}", xlabel="y (km)", aspect="equal")
+            rho = (np.abs(self.Z[:, i, j]) ** 2 / (omega * MU0)).reshape(n, n)
+            im = ax[k].pcolormesh(self.ys / 1e3, self.xs / 1e3, rho, cmap=CMAP, norm=norm,
+                                  shading="nearest", rasterized=True)
+            ax[k].add_patch(plt.Rectangle((-3, -2), 6, 4, fill=False, ls="--", lw=0.8,
+                                          ec="k"))
+            ax[k].set(aspect="equal", xlabel="y (km)", xticks=range(-4, 5, 4),
+                      yticks=range(-4, 5, 4))
+            ax[k].set_title(rf"$\rho_{{a,{name}}}$", pad=2)
         ax[0].set_ylabel("x (km)")
-        fig.colorbar(im, ax=ax[1], label="log10 (ohm m)")
+        colorbar(fig, im, r"$\rho_a$ ($\Omega$ m)", ax=ax[1], ticks=[3, 10, 30, 100, 300])
         save(fig, os.path.join(plotsdir(self.args.experiment), "block_3d.png"))
-
 
 if __name__ == "__main__":
     args = setup_environment(
