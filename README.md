@@ -4,13 +4,14 @@
 the adjoint gradient and the linearized map. Each operator is also a PyTorch layer, and every
 solve runs in double precision on CPU or GPU.
 
-- **2-D** (`MT2D`): TE and TM modes, discretized on the node grid of Egbert and Kelbert (2012).
+- **2-D** (`MT2D`): TE and TM modes, discretized on the node grid of [Egbert and Kelbert (2012)](https://doi.org/10.1111/j.1365-246X.2011.05347.x).
   The solvers are SuperLU on CPU or NVIDIA cuDSS on GPU. With cuDSS the fused misfit and
   gradient run entirely on the GPU. The output is the log apparent resistivity and phase, or
   the impedance.
-- **3-D** (`MT3D`): the electric field on the edges of a staggered grid (Mackie et al., 1994),
+- **3-D** (`MT3D`): the electric field on the edges of a staggered grid ([Mackie et al., 1994](https://doi.org/10.1029/94RS00326)),
   with plane-wave boundary values from a layered model. The solvers are SuperLU, cuDSS, or
-  BiCGStab on GPU with the divergence correction of Smith (1996) as used in ModEM. The output
+  BiCGStab on GPU with the divergence correction of [Smith (1996)](https://doi.org/10.1190/1.1444055) as used in
+  [ModEM](https://doi.org/10.1016/j.cageo.2014.01.010). The output
   is the full impedance tensor.
 
 <p align="center">
@@ -72,7 +73,8 @@ pytest tests/ -v
 ```
 
 The tests check the 1-D limit and its second-order convergence, published 2-D references
-(Weaver et al., 1985; COMMEMI 2D-1), adjoint identities, finite differences, and the GPU
+([Weaver et al., 1985](https://doi.org/10.1111/j.1365-246X.1985.tb05137.x);
+COMMEMI 2D-1, [Zhdanov et al., 1997](https://doi.org/10.1016/S0926-9851%2897%2900013-X)), adjoint identities, finite differences, and the GPU
 solvers against SuperLU.
 
 ## Questions
