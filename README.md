@@ -13,11 +13,20 @@ solve runs in double precision on CPU or GPU.
   BiCGStab on GPU with the divergence correction of Smith (1996) as used in ModEM. The output
   is the full impedance tensor.
 
+<p align="center">
+  <img src="docs/figures/inversion_2d.png" width="100%"><br>
+  <em>A 2-D inversion through the <code>MT2D</code> layer: true and recovered resistivity, and the data misfit.</em>
+</p>
+
+<p align="center">
+  <img src="docs/figures/block_3d.png" width="60%"><br>
+  <em>Apparent resistivity from <code>MT3D</code> over a conductive block (dashed outline).</em>
+</p>
+
 ## Installation
 
 ```bash
-conda activate sips
-git clone https://github.com/alisiahkoohi/mtsolve
+git clone https://github.com/luqigroup/mtsolve
 cd mtsolve/
 pip install -e .          # CPU
 pip install -e .[gpu]     # adds nvmath-python and cuDSS for solver="cudss"
