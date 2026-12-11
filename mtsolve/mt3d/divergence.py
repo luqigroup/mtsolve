@@ -19,6 +19,7 @@ import scipy.sparse as sp
 import torch
 
 from mtsolve.layered import MU0
+from mtsolve.solvers.krylov import spmm
 
 
 def _csr(A, dtype, device) -> torch.Tensor:
@@ -54,7 +55,7 @@ class DivergenceCorrection:
         self.iwm = 1j * omega * MU0
 
     def __call__(self, x: torch.Tensor, rhs: torch.Tensor) -> torch.Tensor:
-        b = self.Gt @ (self.mass * x - rhs / self.iwm)
+        b = spmm(self.Gt, self.mass * x - rhs / self.iwm)
         phi = torch.zeros_like(b)
         r = b.clone()
         z = self.dinv * r
@@ -64,7 +65,7 @@ class DivergenceCorrection:
         for _ in range(self.max_iter):
             if bool((torch.linalg.vector_norm(r, dim=0) <= self.rtol * nb).all()):
                 break
-            q = self.L @ p
+            q = spmm(self.L, p)
             a = rz / (p.conj() * q).sum(0)
             phi = phi + a * p
             r = r - a * q
@@ -72,4 +73,4 @@ class DivergenceCorrection:
             rz_new = (r.conj() * z).sum(0)
             p = z + (rz_new / rz) * p
             rz = rz_new
-        return x - self.G @ phi
+        return x - spmm(self.G, phi)

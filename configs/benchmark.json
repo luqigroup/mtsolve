@@ -1,0 +1,13 @@
+{
+    "experiment_name": "benchmark",
+    "sizes_3d": "16,24,32,48,64,80",
+    "iterations": 200,
+    "dy_2d": "1000,500,250,125,62.5",
+    "n_periods": 8,
+    "fp64_peak": 187.0,
+    "bandwidth_peak": 224.0,
+    "seed": 0,
+    "gpu_id": 0,
+    "phase": "train",
+    "upload": 0
+}

@@ -14,6 +14,13 @@ import scipy.sparse as sp
 import torch
 
 
+def spmm(A: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """``A @ x`` for a sparse CSR ``A`` and ``x`` ``(n, k)``, one column at a time: torch's
+    complex sparse-dense product with several columns is many times slower than its
+    sparse-vector product."""
+    return torch.stack([A @ x[:, j] for j in range(x.shape[1])], 1)
+
+
 def _dot(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     """Column-wise ``sum conj(a) b``."""
     return (a.conj() * b).sum(0)
@@ -59,7 +66,7 @@ class BiCGStab:
         while True:
             if self.correct is not None and it > 0:
                 x = self.correct(x, b)
-            r = b - A @ x
+            r = b - spmm(A, x)
             r0 = r.clone()
             rho = alpha = omega = torch.ones(b.shape[1], dtype=b.dtype, device=b.device)
             v = p = torch.zeros_like(b)
@@ -74,11 +81,11 @@ class BiCGStab:
                 beta = (rho_new / rho) * (alpha / omega)
                 p = r + beta * (p - omega * v)
                 y = dinv * p
-                v = A @ y
+                v = spmm(A, y)
                 alpha = rho_new / _dot(r0, v)
                 s = r - alpha * v
                 z = dinv * s
-                t = A @ z
+                t = spmm(A, z)
                 tt = _dot(t, t)
                 omega = torch.where(tt.abs() > 0, _dot(t, s) / tt, torch.zeros_like(tt))
                 # finished columns stay as they are (their scalars may divide by zero now)
