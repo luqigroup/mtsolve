@@ -32,12 +32,13 @@ K = 2
 
 def traffic(nnz_per_row: float) -> tuple[float, float]:
     """Bytes and flops per unknown of one iteration with ``K`` right-hand sides, counted
-    from the kernels of :class:`BiCGStab`: per product, a 16-byte value and an 8-byte index per
-    nonzero, an 8-byte row pointer and 32 bytes per column; 59 vector reads and writes of
-    16 bytes per column; 8 flops per nonzero and column per product, 96 per column in the
-    vector kernels."""
-    product = 24 * nnz_per_row + 8 + 32 * K
-    return 2 * product + 59 * 16 * K, 2 * 8 * nnz_per_row * K + 96 * K
+    from the kernels of :class:`BiCGStab`: per product, a 16-byte value and a 4-byte index per
+    nonzero, a 4-byte row pointer and 32 bytes per right-hand side; in the fused vector
+    kernels, 23 reads and writes of 16 bytes per right-hand side and two of the 16-byte
+    Jacobi weights; 8 flops per nonzero and right-hand side per product, 96 per right-hand
+    side in the vector kernels."""
+    product = 20 * nnz_per_row + 4 + 32 * K
+    return 2 * product + 23 * 16 * K + 2 * 16, 2 * 8 * nnz_per_row * K + 96 * K
 
 
 def gpu_time(fn, repeat: int = 1) -> float:

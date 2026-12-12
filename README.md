@@ -72,8 +72,10 @@ Any config field can be overridden on the command line, for example
 <p align="center"><img src="docs/figures/benchmark.png" width="100%"></p>
 
 Measured with `scripts/benchmark.py` on one NVIDIA RTX 2000 Ada (16 GB), in double precision.
-Left: one 3-D BiCGStab iteration (both polarizations) does about 0.2 flop per byte, so it is
-bound by memory bandwidth and sits near the card's bandwidth roof. Middle: its time grows
+Left: one 3-D BiCGStab iteration (both polarizations) does about 0.4 flop per byte, so it is
+bound by memory bandwidth; its sparse product reads the matrix once for both polarizations
+and its vector updates are fused into four Triton kernels, and on large grids it moves data
+at about 90 % of the card's measured copy bandwidth. Middle: its time grows
 linearly with the number of unknowns from about 10^5 up. Right: a 2-D misfit gradient (TE
 and TM, eight periods) with cuDSS on the GPU against SuperLU on one CPU core. The periods
 are independent, so their solves can also be spread over processes or GPUs.
