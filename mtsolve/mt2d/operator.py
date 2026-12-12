@@ -284,3 +284,99 @@ class MT2D:
                 grads[b] += g
         return values, grads, data
 
+    def _per_system(self, m, fn):
+        """``fn(i, f, op, omega, state)`` for every mode ``i`` and frequency ``f`` at one model
+        ``m`` ``(n_cells,)``, one factorization each, on the worker threads; yields ``((i, f),
+        result)`` in order."""
+        tasks = [(i, f) for f in range(self.freqs.size) for i in range(len(self.modes))]
+
+        def run(t):
+            i, f = t
+            op, omega = self._ops[self.modes[i]], self._omega(f)
+            st = op.state(m, omega)
+            try:
+                return fn(i, f, op, omega, st)
+            finally:
+                st.clear()
+
+        return zip(tasks, self._imap(run, tasks))
+
+    @staticmethod
+    def _args(st):
+        return st["c"], st["M"], st["lu"], st["u"], st["Z"], st["H"]
+
+    def jvp_many(self, m, dM) -> np.ndarray:
+        """``J dM`` ``(k, *data_shape)`` at one model ``m`` ``(n_cells,)`` for the columns of
+        ``dM`` ``(n_cells, k)``: per frequency and mode one factorization and ``k + 1``
+        solves."""
+        self._need_logrho_phase()
+        m = self._check(np.atleast_2d(m))[0]
+        dM = np.asarray(dM, float).reshape(m.size, -1)
+
+        def fn(i, f, op, omega, st):
+            r = op.linearized(m, omega, *self._args(st), dM) / st["Z"][:, None]
+            return np.stack([2 * r.real, r.imag], -1).transpose(1, 0, 2)
+
+        out = np.zeros((dM.shape[1],) + self.data_shape)
+        for (i, f), d in self._per_system(m, fn):
+            out[:, i, f] = d
+        return out
+
+    def vjp_many(self, m, V) -> np.ndarray:
+        """``J^T v`` ``(k, n_cells)`` at one model ``m`` for the rows of ``V`` ``(k,
+        *data_shape)``: per frequency and mode one factorization and ``k + 1`` solves."""
+        self._need_logrho_phase()
+        m = self._check(np.atleast_2d(m))[0]
+        V = np.asarray(V, float).reshape((-1,) + self.data_shape)
+
+        def fn(i, f, op, omega, st):
+            g = (2 * V[:, i, f, :, 0] - 1j * V[:, i, f, :, 1]).T / st["Z"][:, None]
+            return op.sensitivity(m, omega, *self._args(st), g).real.T
+
+        return sum(g for _, g in self._per_system(m, fn))
+
+    def gauss_newton_product(self, m, dM, weight) -> np.ndarray:
+        """``J^T diag(weight) J dM`` ``(k, n_cells)`` at one model for the columns of ``dM``
+        ``(n_cells, k)``, ``weight`` broadcasting to the data's shape (``1 / sd^2`` for the
+        misfit's Gauss-Newton Hessian): per frequency and mode one factorization and ``2 k +
+        1`` solves."""
+        self._need_logrho_phase()
+        m = self._check(np.atleast_2d(m))[0]
+        dM = np.asarray(dM, float).reshape(m.size, -1)
+        weight = np.broadcast_to(np.asarray(weight, float), self.data_shape)
+
+        def fn(i, f, op, omega, st):
+            r = op.linearized(m, omega, *self._args(st), dM) / st["Z"][:, None]
+            w0, w1 = weight[i, f, :, 0][:, None], weight[i, f, :, 1][:, None]
+            g = (4 * w0 * r.real - 1j * w1 * r.imag) / st["Z"][:, None]
+            return op.sensitivity(m, omega, *self._args(st), g).real.T
+
+        return sum(g for _, g in self._per_system(m, fn))
+
+    def sensitivities(self, m, consume, chunk: int = 64) -> None:
+        """The Jacobian at one model ``m``, a frequency and mode at a time: ``consume(i, f,
+        rows)`` receives ``rows`` ``(2 ns, n_cells)``, the gradients of ``log rho_a`` and phase
+        at each station in the data's order. One transpose solve per station, ``chunk``
+        stations at a time; ``consume`` runs on the worker threads."""
+        self._need_logrho_phase()
+        m = self._check(np.atleast_2d(m))[0]
+        ns = self.stations.size
+
+        def fn(i, f, op, omega, st):
+            rows = np.empty((ns, 2, m.size))
+            for s0 in range(0, ns, chunk):
+                s1 = min(ns, s0 + chunk)
+                g = np.zeros((ns, s1 - s0), complex)
+                g[np.arange(s0, s1), np.arange(s1 - s0)] = 1.0 / st["Z"][s0:s1]
+                sens = op.sensitivity(m, omega, *self._args(st), g)
+                rows[s0:s1, 0], rows[s0:s1, 1] = 2 * sens.real.T, sens.imag.T
+            consume(i, f, rows.reshape(2 * ns, m.size))
+
+        for _ in self._per_system(m, fn):
+            pass
+
+    def factor_nnz(self, m, mode: str, frequency: float) -> int:
+        """Nonzeros of ``L + U`` of one SuperLU factorization."""
+        _, _, lu = self._ops[mode].factor(self._check(np.atleast_2d(m))[0],
+                                          2 * np.pi * frequency)
+        return int(lu.nnz)

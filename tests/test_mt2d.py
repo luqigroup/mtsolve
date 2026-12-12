@@ -183,6 +183,28 @@ def test_jvp_matches_central_differences(setting):
     assert np.abs(fd / (2 * h) - Jv).max() <= 1e-6 * np.abs(Jv).max()
 
 
+def test_jacobian_blocks_agree_with_single_products(setting):
+    mesh, m, freqs, stations = setting
+    op = MT2D(mesh, freqs, stations, workers=2)
+    rng = np.random.default_rng(3)
+    dM = rng.standard_normal((mesh.n_cells, 3))
+    V = rng.standard_normal((2,) + op.data_shape)
+    weight = rng.uniform(0.5, 2.0, op.data_shape)
+    J = op.jvp_many(m[0], dM)
+    for k in range(dM.shape[1]):
+        np.testing.assert_allclose(J[k], op.jvp(m, dM[:, k][None])[0], rtol=1e-10, atol=1e-12)
+    JtV = op.vjp_many(m[0], V)
+    for k in range(V.shape[0]):
+        np.testing.assert_allclose(JtV[k], op.vjp(m, op.solve(m), V[k][None])[0], rtol=1e-10,
+                                   atol=1e-12)
+    np.testing.assert_allclose(op.gauss_newton_product(m[0], dM, weight),
+                               op.vjp_many(m[0], weight * J), rtol=1e-10, atol=1e-12)
+    rows = {}
+    op.sensitivities(m[0], lambda i, f, r: rows.__setitem__((i, f), r))
+    for (i, f), r in rows.items():
+        np.testing.assert_allclose(r @ dM, J[:, i, f].reshape(3, -1).T, rtol=1e-10, atol=1e-12)
+
+
 def test_taylor_remainders_of_a_misfit(setting):
     mesh, m, freqs, stations = setting
     op = MT2D(mesh, freqs, stations, workers=2)
